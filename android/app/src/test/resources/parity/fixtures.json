@@ -16,7 +16,7 @@
     ],
     "lamp_by_position": null,
     "seen_from_behind": false,
-    "traffic_light_color": "yellow"
+    "traffic_light_color": null
   },
   {
     "file": "ida-151.9-1.png",
@@ -130,7 +130,7 @@
     ],
     "lamp_by_position": "red",
     "seen_from_behind": false,
-    "traffic_light_color": "red"
+    "traffic_light_color": null
   },
   {
     "file": "ida-191.9-0.png",
@@ -282,7 +282,7 @@
     ],
     "lamp_by_position": null,
     "seen_from_behind": false,
-    "traffic_light_color": "yellow"
+    "traffic_light_color": null
   },
   {
     "file": "ida-200.5-1.png",
@@ -396,7 +396,7 @@
     ],
     "lamp_by_position": null,
     "seen_from_behind": false,
-    "traffic_light_color": "yellow"
+    "traffic_light_color": "green"
   },
   {
     "file": "ida-203.1-1.png",
@@ -1327,6 +1327,177 @@
     ],
     "lamp_by_position": null,
     "seen_from_behind": false,
+    "traffic_light_color": null
+  },
+  {
+    "file": "android-13-37-51-75.84-472.png",
+    "lit_pixel_counts": [
+      {
+        "red": 0,
+        "yellow": 65,
+        "green": 0
+      },
+      2278
+    ],
+    "thirds_brightness": [
+      93.02685546875,
+      73.21390533447266,
+      96.28742980957031
+    ],
+    "lamp_by_position": null,
+    "seen_from_behind": false,
+    "traffic_light_color": null
+  },
+  {
+    "file": "android-10-27-17-34.22-439.png",
+    "lit_pixel_counts": [
+      {
+        "red": 0,
+        "yellow": 269,
+        "green": 0
+      },
+      5332
+    ],
+    "thirds_brightness": [
+      99.72191619873047,
+      114.05673217773438,
+      91.3692398071289
+    ],
+    "lamp_by_position": null,
+    "seen_from_behind": false,
+    "traffic_light_color": null
+  },
+  {
+    "file": "android-10-27-17-404.21-1560.png",
+    "lit_pixel_counts": [
+      {
+        "red": 0,
+        "yellow": 237,
+        "green": 0
+      },
+      2280
+    ],
+    "thirds_brightness": [
+      164.2320556640625,
+      198.0693359375,
+      168.0679931640625
+    ],
+    "lamp_by_position": "yellow",
+    "seen_from_behind": false,
+    "traffic_light_color": "yellow"
+  },
+  {
+    "file": "android-10-27-17-319.17-1110.png",
+    "lit_pixel_counts": [
+      {
+        "red": 0,
+        "yellow": 234,
+        "green": 232
+      },
+      2656
+    ],
+    "thirds_brightness": [
+      131.3861541748047,
+      130.52902221679688,
+      166.91783142089844
+    ],
+    "lamp_by_position": "green",
+    "seen_from_behind": false,
+    "traffic_light_color": "green"
+  },
+  {
+    "file": "android-16-54-11-101.88-264.png",
+    "lit_pixel_counts": [
+      {
+        "red": 92,
+        "yellow": 0,
+        "green": 0
+      },
+      2090
+    ],
+    "thirds_brightness": [
+      81.43905639648438,
+      72.7002944946289,
+      96.48099517822266
+    ],
+    "lamp_by_position": null,
+    "seen_from_behind": false,
+    "traffic_light_color": null
+  },
+  {
+    "file": "android-13-37-51-74.44-468.png",
+    "lit_pixel_counts": [
+      {
+        "red": 67,
+        "yellow": 0,
+        "green": 0
+      },
+      1988
+    ],
+    "thirds_brightness": [
+      121.35713958740234,
+      100.70982360839844,
+      98.19720458984375
+    ],
+    "lamp_by_position": null,
+    "seen_from_behind": false,
+    "traffic_light_color": "red"
+  },
+  {
+    "file": "android-16-54-11-178.85-328.png",
+    "lit_pixel_counts": [
+      {
+        "red": 0,
+        "yellow": 0,
+        "green": 0
+      },
+      312
+    ],
+    "thirds_brightness": [
+      149.3148193359375,
+      92.81481170654297,
+      107.53125
+    ],
+    "lamp_by_position": "red",
+    "seen_from_behind": false,
+    "traffic_light_color": null
+  },
+  {
+    "file": "android-16-47-00-87.80-107.png",
+    "lit_pixel_counts": [
+      {
+        "red": 0,
+        "yellow": 0,
+        "green": 0
+      },
+      180
+    ],
+    "thirds_brightness": [
+      99.53968048095703,
+      94.79364776611328,
+      146.27777099609375
+    ],
+    "lamp_by_position": "green",
+    "seen_from_behind": false,
+    "traffic_light_color": "green"
+  },
+  {
+    "file": "android-10-27-17-214.63-822.png",
+    "lit_pixel_counts": [
+      {
+        "red": 5,
+        "yellow": 137,
+        "green": 59
+      },
+      1007
+    ],
+    "thirds_brightness": [
+      154.82748413085938,
+      174.54385375976562,
+      162.70278930664062
+    ],
+    "lamp_by_position": null,
+    "seen_from_behind": true,
     "traffic_light_color": null
   }
 ]

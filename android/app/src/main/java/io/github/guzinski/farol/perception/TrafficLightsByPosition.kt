@@ -18,12 +18,17 @@ class TrafficLightsByPosition {
     private val colors = arrayOfNulls<LampColor>(Position.entries.size)
     private val misses = IntArray(Position.entries.size)
     private var previousTime: Double? = null
+    private val memory = RedMemory()
     val display: List<LampColor?> get() = colors.toList()
+
+    fun turnedGreen(t: Double) = memory.turnedGreen(t)
 
     fun update(t: Double, detections: List<Detection>, width: Int, height: Int, band: Double): LightState? {
         val gap = previousTime?.let { t - it } ?: 0.0
         previousTime = t
-        val candidates = detections.filter { it.cls == TRAFFIC_LIGHT && it.color != null && it.box.bottom < band * height }
+        val inside = detections.filter { it.cls == TRAFFIC_LIGHT && it.box.bottom < band * height }
+        val held = memory.update(t, inside)
+        val candidates = inside.filter { it.color != null || it in held }
         val minHeight = (candidates.maxOfOrNull { it.box.height } ?: 0) * .5
         val kept = candidates.filter { it.box.height >= minHeight }
         for (candidate in kept) {
@@ -49,7 +54,7 @@ class TrafficLightsByPosition {
         }
         for (position in Position.entries) {
             val window = votes.getValue(position)
-            val color = best[position]?.color
+            val color = best[position]?.let { it.color ?: LampColor.RED }
             if (gap > SLOW_FRAME_GAP_SECONDS) {
                 val previous = window.lastOrNull()
                 val index = position.ordinal

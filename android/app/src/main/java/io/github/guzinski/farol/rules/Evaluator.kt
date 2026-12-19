@@ -16,6 +16,8 @@ data class Alert(val t: Double, val level: Level, val key: String, val lights: L
 class AlertManager {
     private val lastBySlot = mutableMapOf<String, Double>()
     private var last = Double.NEGATIVE_INFINITY
+    private var waiting: Alert? = null
+    private var waitingSlot = ""
 
     fun tryEmit(
         t: Double, slot: String, level: Level, key: String, repeatAfter: Double,
@@ -26,6 +28,33 @@ class AlertManager {
         lastBySlot[slot] = t
         last = t
         return Alert(BigDecimal(t).setScale(2, RoundingMode.HALF_EVEN).toDouble(), level, key, lights)
+    }
+
+    /**
+     * Says that the lights changed. If the silence after another alert holds it back, it is kept for
+     * [sayWaiting] instead of being lost.
+     */
+    fun announceChange(t: Double, slot: String, level: Level, key: String, lights: List<PositionedLight>? = null): Alert? {
+        val ready = t - lastBySlot.getOrDefault(slot, Double.NEGATIVE_INFINITY) >= CHANGE_REPEAT_SECONDS
+        val alert = tryEmit(t, slot, level, key, CHANGE_REPEAT_SECONDS, lights)
+        waiting = if (alert == null && ready) Alert(t, level, key, lights) else null
+        waitingSlot = slot
+        return alert
+    }
+
+    val hasWaiting get() = waiting != null
+
+    /** Call while the lights stay the same. */
+    fun sayWaiting(t: Double): Alert? = waiting?.let {
+        tryEmit(t, waitingSlot, it.level, it.key, CHANGE_REPEAT_SECONDS, it.lights)?.also { waiting = null }
+    }
+
+    fun dropWaiting() {
+        waiting = null
+    }
+
+    private companion object {
+        const val CHANGE_REPEAT_SECONDS = 3.0
     }
 }
 
@@ -45,15 +74,19 @@ class Evaluator {
         when {
             now is LightState.Mixed && now != before -> {
                 val slot = now.lights.joinToString(prefix = "light-", separator = ",") { "${it.position.key}=${it.color.key}" }
-                alerts.tryEmit(t, slot, Level.WARNING, "traffic_light.by_position", 3.0, now.lights)?.let { add(it) }
+                alerts.announceChange(t, slot, Level.WARNING, "traffic_light.by_position", now.lights)?.let { add(it) }
             }
             now is LightState.Single && now != before -> {
                 val color = now.color
                 val green = color == LampColor.GREEN
-                val key = if (before == LightState.Single(LampColor.RED) && green) "turned_green" else color.key
-                alerts.tryEmit(t, "light-${color.key}", if (green) Level.INFO else Level.WARNING, "traffic_light.$key", 3.0)
+                // The green of the next junction must not announce that the red light here opened.
+                val turned = green && before == LightState.Single(LampColor.RED) && lights.turnedGreen(t)
+                val key = if (turned) "turned_green" else color.key
+                alerts.announceChange(t, "light-${color.key}", if (green) Level.INFO else Level.WARNING, "traffic_light.$key")
                     ?.let { add(it) }
             }
+            now == null -> alerts.dropWaiting()
+            alerts.hasWaiting -> alerts.sayWaiting(t)?.let { add(it) }
             now == LightState.Single(LampColor.RED) ->
                 alerts.tryEmit(t, "light-red", Level.WARNING, "traffic_light.red", 30.0)?.let { add(it) }
         }

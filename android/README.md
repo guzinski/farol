@@ -49,7 +49,10 @@ This checks the float32 NHWC input and raw normalized XYWH output against PyTorc
 
 - Start a session to turn on live alerts and save the drive. **Ajustes** shows the effective analysis FPS, image preparation time, inference time, and frame size. Use **Testar voz** to check speech before starting a session. You can select the analysis resolution, exposure compensation, AE metering, detection band, language, and speech settings before a session.
 - When analysed frames are more than 160 ms apart, two consecutive matching color readings at the same position can confirm a light. At that cadence the app keeps the confirmed color through one missing reading, which bumps and blur often cause, and clears it after a second missing reading in a row or a gap over 1.5 s.
-- A green lamp the camera renders almost white, such as a green turn arrow in sun, reads as green when at least 8% of the bottom third of a vertical light is faintly green and the upper two thirds hold at most a quarter as many such pixels.
+- A lamp the camera renders almost white, or a red one dimmed by LED flicker, still reads when its faint tint gathers in the middle of that lamp's third of a vertical light. Brightness alone never gives a color.
+- Yellow needs a lit middle lamp: lit yellow pixels in the middle third at least three times those above and below it, and that third clearly the brightest. Yellow housings do not pass. Boxes wider than tall, and boxes with two lamps lit at once (painted signs), get no color.
+- LED lamps can look off for many seconds because of flicker against the camera's frame rate. A light last read as red that now shows no lamp stays red for up to 30 s, until it shows another color or leaves the view. "Semáforo abriu" needs that same light to read green, so the green of the next junction does not trigger it.
+- A change of color held back by the 1.8 s silence between alerts is said once the silence ends, if the color still holds.
 - Lights are placed left, ahead or right by their x-coordinate in the image. When no light is on the left, the left one of two lights ahead that sit side by side at the same height and size counts as left, since a turn arrow often hangs beside the main signal.
 - Select **Reproduzir vídeo** to pick a video from Android's file picker. Replay analyses up to 15 source frames per second. MP4 inputs, including the 10-bit HLG trip videos, are copied as-is for review. Other supported containers are saved as a video-only MP4. Live sessions record video without audio.
 - Open **Histórico** to review saved drives and replays on the phone. Each session shows analysed frames, tracked detections, traffic-light colors, alerts, and the saved video. Tap an alert to jump to its timestamp. Existing sessions appear automatically.
@@ -71,7 +74,7 @@ Run the checks from `android/` on Windows.
 .\gradlew.bat :app:testDebugUnitTest :app:lintDebug
 ```
 
-The parity test checks OpenCV lamp counts, thirds, brightness fallback, yellow housings and final color on 61 light crops from 13 frames of the two trip videos, plus 9 crops from Android drive recordings: front-facing lights in sun and pale green arrows. To regenerate the fixtures, run the generator from the repo root with the original trip MP4s or source images in a folder.
+The parity test checks OpenCV lamp counts, thirds, brightness fallback, yellow housings and final color on 61 light crops from 13 frames of the two trip videos, plus 18 crops from Android drive recordings: front-facing lights in sun, pale green arrows, a lit yellow, a dim red, and things that must not get a color (housings, a tire, a bus tail light, a sign). To regenerate the fixtures, run the generator from the repo root with the original trip MP4s or source images in a folder.
 
 ```sh
 PYTHONPATH=. uv run python scripts/fixtures.py /path/to/frames-or-trip-videos android/app/src/test/resources/parity

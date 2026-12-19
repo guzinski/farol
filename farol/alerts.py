@@ -34,6 +34,7 @@ class AlertManager:
         self.last_by_slot: dict[str, float] = {}
         self.last_t = -1e9
         self.emitted: list[Alert] = []
+        self.waiting: tuple | None = None  # a light change held back by the minimum silence
 
     def try_emit(self, t: float, slot: str, level: int, key: str, params: dict | None = None,
                  *, repeat_after: float) -> bool:
@@ -46,6 +47,22 @@ class AlertManager:
         self.last_t = t
         self.emitted.append(Alert(round(t, 2), level, key, params))
         return True
+
+
+    def announce_change(self, t: float, slot: str, level: int, key: str, params: dict | None = None):
+        """Says that the lights changed. If the silence after another alert holds it back, it is
+        kept for say_waiting() instead of being lost."""
+        self.waiting = None
+        ready = t - self.last_by_slot.get(slot, -1e9) >= 3
+        if not self.try_emit(t, slot, level, key, params, repeat_after=3) and ready:
+            self.waiting = (slot, level, key, params)
+
+    def say_waiting(self, t: float):
+        """Call while the lights stay the same."""
+        if self.waiting:
+            slot, level, key, params = self.waiting
+            if self.try_emit(t, slot, level, key, params, repeat_after=3):
+                self.waiting = None
 
 
 class Voice:

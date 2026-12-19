@@ -148,6 +148,54 @@ class PipelineTest {
     }
 
     @Test
+    fun redThatFlickersOffStaysRedUntilTheSameLightTurnsGreen() {
+        val evaluator = Evaluator()
+        fun analyse(t: Double, vararg ds: Detection) = evaluator.evaluate(t, ds.toList(), 200, 100, DEFAULT_BAND, emptySet())
+        // Session 2026-11-25_13-35-03: the LEDs here look off and the next junction is green.
+        val dark = light(100, null)
+        val next = light(104, LampColor.GREEN, height = 9)
+        analyse(0.0, light(100, LampColor.RED))
+        assertEquals("traffic_light.red", analyse(.4, light(100, LampColor.RED)).single().key)
+        for (i in 1..40) assertTrue(analyse(.4 + i * .4, dark, next).isEmpty())
+        assertTrue(analyse(16.8, light(100, LampColor.GREEN), next).isEmpty())
+        assertEquals("traffic_light.turned_green", analyse(17.2, light(100, LampColor.GREEN), next).single().key)
+    }
+
+    @Test
+    fun greenOfAnotherLightAfterARedIsNotAnnouncedAsTurnedGreen() {
+        val evaluator = Evaluator()
+        fun analyse(t: Double, vararg ds: Detection) = evaluator.evaluate(t, ds.toList(), 200, 100, DEFAULT_BAND, emptySet())
+        analyse(0.0, light(84, LampColor.RED, height = 40))
+        assertEquals("traffic_light.red", analyse(.4, light(84, LampColor.RED, height = 40)).single().key)
+        analyse(2.4, light(116, LampColor.GREEN, height = 12))
+        assertEquals("traffic_light.green", analyse(2.8, light(116, LampColor.GREEN, height = 12)).single().key)
+    }
+
+    @Test
+    fun aLightSeenFromBehindDoesNotTakeOverARememberedRed() {
+        val votes = TrafficLightsByPosition()
+        fun feed(t: Double, vararg ds: Detection) = votes.update(t, ds.toList(), 200, 100, DEFAULT_BAND)
+        val back = light(100, null, id = 2, behind = true)
+        feed(0.0, light(100, LampColor.RED))
+        assertEquals(LightState.Single(LampColor.RED), feed(.4, light(100, LampColor.RED)))
+        feed(.8, back)
+        assertNull(feed(1.2, back))
+    }
+
+    @Test
+    fun changeHeldBackByTheSilenceIsSaidAfterIt() {
+        val evaluator = Evaluator()
+        fun analyse(t: Double, color: LampColor) = evaluator.evaluate(t, listOf(light(100, color)), 200, 100, DEFAULT_BAND, emptySet())
+        analyse(0.0, LampColor.RED)
+        assertEquals("traffic_light.red", analyse(.4, LampColor.RED).single().key)
+        assertTrue(analyse(.8, LampColor.GREEN).isEmpty())
+        assertTrue(analyse(1.2, LampColor.GREEN).isEmpty())
+        assertTrue(analyse(1.8, LampColor.GREEN).isEmpty())
+        assertEquals("traffic_light.turned_green", analyse(2.3, LampColor.GREEN).single().key)
+        assertTrue(analyse(2.7, LampColor.GREEN).isEmpty())
+    }
+
+    @Test
     fun trackerKeepsClassAndIdsAcrossGapsWithoutSharingAnId() {
         val tracker = IouTracker()
         val light = light(50, LampColor.RED)
@@ -239,8 +287,8 @@ class PipelineTest {
         assertEquals("Traffic lights: left red, ahead green", Translator(english, "{}").alert(alert))
     }
 
-    private fun light(x: Int, color: LampColor, height: Int = 20) =
-        Detection(TRAFFIC_LIGHT, .8f, Box(x - 5, 10, x + 5, 10 + height)).apply {
-            light = LightRead(null, null, null, false, color)
+    private fun light(x: Int, color: LampColor?, height: Int = 20, id: Int = 0, behind: Boolean = false) =
+        Detection(TRAFFIC_LIGHT, .8f, Box(x - 5, 10, x + 5, 10 + height), id).apply {
+            light = LightRead(null, null, null, behind, color)
         }
 }

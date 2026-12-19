@@ -25,6 +25,7 @@ class Detection:
     in_corridor: bool = False
     ttc: float | None = None  # estimated time to collision (s)
     color: str | None = None  # traffic lights only: "red", "yellow" or "green"
+    from_behind: bool = False  # traffic lights only: its back or side faces the camera
     position: str | None = None  # traffic lights only: "left", "ahead" or "right" when it counts
 
 
@@ -151,50 +152,88 @@ def seen_from_behind(frame: np.ndarray, box, max_housing: float = 0.25, min_dark
     return housing > max_housing and (v < 90).mean() < min_dark
 
 
-def pale_green(frame: np.ndarray, box) -> bool:
-    """A green lamp the camera renders almost white, such as a green arrow in sun: only its rim
-    keeps a faint green. Reads it from faint green pixels gathered in the bottom third of a
-    vertical light, while green leaves or sky behind the box spread over all of it."""
-    x1, y1, x2, y2 = box
-    crop = frame[max(y1, 0):y2, max(x1, 0):x2]
-    if crop.size == 0 or crop.shape[0] < 8 or crop.shape[0] < 2 * crop.shape[1]:
-        return False
-    hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
+def _lamp_pixels(mask: np.ndarray) -> tuple[int, int, int]:
+    """Pixels of a mask in the top, middle and bottom thirds of a box."""
+    n = mask.shape[0]
+    top, bottom = n // 3, n * 2 // 3
+    return int(mask[:top].sum()), int(mask[top:bottom].sum()), int(mask[bottom:].sum())
+
+
+def _gathered(mask: np.ndarray, lamp: int, fraction: float) -> bool:
+    """True when a mask fills enough of the middle half of one lamp's third, with at most a
+    quarter as many pixels in the other two. Red or green only at the sides of the third is what
+    is behind the light, such as a sign or leaves."""
+    n, w = mask.shape
+    inner = mask[:, w // 4:w - w // 4]
+    area = (n // 3 if lamp == 0 else n - n * 2 // 3) * inner.shape[1]
+    pixels = _lamp_pixels(mask)
+    return _lamp_pixels(inner)[lamp] >= max(4, fraction * area) \
+        and 4 * (sum(pixels) - pixels[lamp]) <= pixels[lamp]
+
+
+def faint_lamp(hsv: np.ndarray, housing: bool, thirds: tuple[float, float, float]) -> str | None:
+    """Reads a vertical light whose lamp is lit but has few saturated pixels: a lamp or arrow
+    that renders almost white, or a red one dimmed by LED flicker. Brightness alone is not
+    enough: a dark pole against the sky also has one brighter third."""
     h, s, v = hsv[..., 0], hsv[..., 1], hsv[..., 2]
-    faint = (h >= 42) & (h <= 98) & (s >= 35) & (v >= 100)
-    cut = crop.shape[0] * 2 // 3
-    bottom, upper = int(faint[cut:].sum()), int(faint[:cut].sum())
-    return bottom >= max(4, 0.08 * faint[cut:].size) and 4 * upper <= bottom
+    green = (h >= 42) & (h <= 98)
+    if _gathered(green & (s >= 35) & (v >= 100), 2, 0.1):
+        return "green"
+    if _gathered(((h < 8) | (h > 165)) & (s >= 70) & (v >= 100), 0, 0.3):
+        return "red"
+    if not housing:
+        tinted = (s >= 12) & (v >= 150)
+        if thirds[2] - max(thirds[0], thirds[1]) >= 25 and _gathered(green & tinted, 2, 0.2):
+            return "green"
+        if thirds[0] - max(thirds[1], thirds[2]) >= 25 and _gathered(((h < 10) | (h > 165)) & tinted, 0, 0.4):
+            return "red"
+    return None
 
 
 def traffic_light_color(frame: np.ndarray, box: tuple[int, int, int, int]) -> str | None:
-    """Classifies the lit lamp by the hue of the bright, saturated pixels, falling back to
-    which lamp is lit when the hue is too washed out to tell, and then to a pale green lamp."""
-    color = _lit_color(frame, box)
-    if color is None and lit_pixel_counts(frame, box) is not None and pale_green(frame, box):
-        return "green"
-    return color
-
-
-def _lit_color(frame: np.ndarray, box) -> str | None:
+    """Classifies the lit lamp by the hue and place of the bright, saturated pixels, falling
+    back to a faint lamp in a vertical light."""
     read = lit_pixel_counts(frame, box)
     if read is None:
         return None
     counts, area = read
+    x1, y1, x2, y2 = box
+    crop = frame[max(y1, 0):y2, max(x1, 0):x2]
+    hsv = cv2.cvtColor(crop, cv2.COLOR_BGR2HSV)
+    h, s, v = hsv[..., 0], hsv[..., 1], hsv[..., 2]
+    n, w = h.shape
+    vertical = n >= 2 * w
+    lit = (s > 90) & (v > 160)
+    if not vertical:
+        # The lamps are not in clean thirds here, but red is still never at the bottom nor green
+        # at the top. Boxes wider than tall are not traffic lights (a transformer, a sign).
+        counts = dict(counts)
+        for color, mask in (("red", (h < 10) | (h > 168)), ("green", (h >= 42) & (h <= 98))):
+            rows = np.nonzero(lit & mask)[0]
+            center = (rows.mean() + 0.5) / n if rows.size else 0.5
+            if w > 1.1 * n or (center >= 0.54 if color == "red" else center <= 0.42):
+                counts[color] = 0
     minimum = max(4, 0.02 * area)
-    if seen_from_behind(frame, box):
+    thirds = thirds_brightness(frame, box)
+    # Porto Alegre paints its housings yellow, so yellow pixels alone say nothing. A lit yellow
+    # lamp puts them in the middle third, far more than the housing does above and below it, and
+    # makes that third clearly the brightest.
+    yellow = _lamp_pixels(lit & (h >= 14) & (h <= 34))
+    yellow_lamp = yellow[1] >= minimum and yellow[1] >= 3 * max(yellow[0], yellow[2]) \
+        and thirds[1] - max(thirds[0], thirds[2]) >= 20
+    housing = seen_from_behind(frame, box)
+    color = "green" if counts["green"] > counts["red"] else "red"
+    if counts[color] >= minimum:
+        if yellow_lamp:  # two lamps at once: a painted sign that announces a traffic light
+            return None
         # In direct sun the yellow frame around the face of a front-facing light also passes
-        # the housing test. Its yellow could still be the housing, but enough lit red or green
-        # that beats the yellow or matches the brighter lamp can only come from a lit lamp.
-        color = max(("red", "green"), key=lambda c: counts[c])
-        count = counts[color]
-        if count >= minimum and (count > counts["yellow"] or lamp_by_position(frame, box) == color):
-            return color
-        return None
-    color, count = max(counts.items(), key=lambda kv: kv[1])
-    if count < minimum:
-        return lamp_by_position(frame, box)
-    return color
+        # the housing test, so the lit colour must beat the yellow or match the brighter lamp.
+        if housing and counts[color] <= counts["yellow"] and lamp_by_position(frame, box) != color:
+            return None
+        return color
+    if yellow_lamp:
+        return "yellow"
+    return faint_lamp(hsv, housing, thirds) if vertical else None
 
 
 class Corridor:
@@ -267,7 +306,7 @@ class RelevantTrafficLight:
     def display(self) -> list[str | None]:
         return [self.state]
 
-    def update(self, lights: list[Detection]) -> str | None:
+    def update(self, lights: list[Detection], t: float = 0.0) -> str | None:
         candidates = [s for s in lights if s.color and s.box[3] < 0.65 * self.h]
         chosen = None
         if candidates:
@@ -286,6 +325,52 @@ class RelevantTrafficLight:
 POSITIONS = ("left", "ahead", "right")
 
 
+class RedMemory:
+    """Remembers each light last read as red. LED lamps flicker with the mains, and against the
+    camera's frame rate a lit red can look off for many seconds. A light that was red and now
+    shows no lamp at all still counts as red until it shows another colour or leaves the view."""
+
+    def __init__(self, hold_s: float = 30, lost_s: float = 3):
+        self.hold_s, self.lost_s = hold_s, lost_s
+        self.reds: list[dict] = []  # id, box, seen (last sighting), read (last actual red)
+        self.turned_green_at = float("-inf")  # when a light remembered as red last read green
+
+    def update(self, t: float, lights: list[Detection]) -> set[int]:
+        """Returns the indices of the colourless lights that still count as red."""
+        self.reds = [r for r in self.reds if t - r["seen"] <= self.lost_s and t - r["read"] <= self.hold_s]
+        held, kept, free = set(), [], set(range(len(lights)))
+        for r in self.reds:
+            match = min((i for i in free if same_light(r, lights[i])),
+                        key=lambda i: (lights[i].id != r["id"], center_distance(r["box"], lights[i].box)), default=None)
+            if match is None:
+                kept.append(r)
+                continue
+            free.remove(match)
+            light = lights[match]
+            if light.color is None:
+                held.add(match)
+            elif light.color == "green":
+                self.turned_green_at = t
+            if light.color in (None, "red"):
+                kept.append(dict(id=light.id, box=light.box, seen=t, read=t if light.color else r["read"]))
+        kept += [dict(id=lights[i].id, box=lights[i].box, seen=t, read=t) for i in sorted(free) if lights[i].color == "red"]
+        self.reds = kept
+        return held
+
+
+def center_distance(a, b) -> float:
+    return float(np.hypot(a[0] + a[2] - b[0] - b[2], a[1] + a[3] - b[1] - b[3]) / 2)
+
+
+def same_light(red: dict, light: Detection) -> bool:
+    """About the same size, and the same track or within one and a half heights of where it was.
+    A new track that shows no lamp and is seen from behind is another light."""
+    a, b = red["box"], light.box
+    ha, hb = a[3] - a[1], b[3] - b[1]
+    near = center_distance(a, b) < 1.5 * max(ha, hb) and not (light.color is None and light.from_behind)
+    return hb < 1.5 * ha and ha < 1.5 * hb and (light.id == red["id"] or near)
+
+
 class TrafficLightsByPosition:
     """Tracks one colour per side of the image (left / ahead / right) instead of a single light,
     for junctions where each movement has its own signal.
@@ -302,6 +387,7 @@ class TrafficLightsByPosition:
         self.votes = {p: deque(maxlen=frames) for p in POSITIONS}
         self.colors: dict[str, str | None] = {p: None for p in POSITIONS}
         self.state: str | tuple | None = None
+        self.memory = RedMemory()
 
     @property
     def display(self) -> list[str | None]:
@@ -311,8 +397,10 @@ class TrafficLightsByPosition:
         x = (box[0] + box[2]) / 2
         return "left" if x < self.left_until else "right" if x > self.right_from else "ahead"
 
-    def update(self, lights: list[Detection]) -> str | tuple | None:
-        candidates = [s for s in lights if s.color and s.box[3] < 0.65 * self.h]
+    def update(self, lights: list[Detection], t: float = 0.0) -> str | tuple | None:
+        inside = [s for s in lights if s.box[3] < 0.65 * self.h]
+        held = self.memory.update(t, inside)
+        candidates = [s for i, s in enumerate(inside) if s.color or i in held]
         if candidates:
             # much smaller lights belong to the next junction, not this one
             tallest = max(s.box[3] - s.box[1] for s in candidates)
@@ -333,7 +421,7 @@ class TrafficLightsByPosition:
                 best[s.position] = s
         for p in POSITIONS:
             votes = self.votes[p]
-            votes.append(best[p].color if p in best else None)
+            votes.append((best[p].color or "red") if p in best else None)
             color, count = Counter(votes).most_common(1)[0]
             if count >= (votes.maxlen * 2) // 3 and len(votes) == votes.maxlen:
                 self.colors[p] = color

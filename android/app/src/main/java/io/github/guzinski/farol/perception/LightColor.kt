@@ -61,12 +61,25 @@ object LightColor {
     private const val MIN_LIT_PIXELS = 4
     private const val MIN_LIT_FRACTION = .02
     private const val BRIGHTNESS_GAP = 25
+    private const val YELLOW_LAMP_GAP = 20
+    private const val YELLOW_LAMP_RATIO = 3
+    private const val RED_CENTER_ABOVE = .54
+    private const val GREEN_CENTER_BELOW = .42
+    private const val MAX_ASPECT = 1.1
     private const val STOP_SATURATION = 80
     private const val STOP_VALUE = 60
     private const val FAINT_SATURATION = 35
     private const val FAINT_VALUE = 100
-    private const val FAINT_FRACTION = .08
+    private const val FAINT_FRACTION = .1
     private const val FAINT_SPREAD = 4
+    private const val DIM_RED_LOW = 8
+    private const val DIM_RED_HIGH = 165
+    private const val DIM_RED_SATURATION = 70
+    private const val DIM_RED_FRACTION = .3
+    private const val TINT_SATURATION = 12
+    private const val TINT_VALUE = 150
+    private const val WHITE_GREEN_FRACTION = .2
+    private const val WHITE_RED_FRACTION = .4
 
     // OpenCV's 8-bit conversion uses fixed-point reciprocal tables.
     private const val HSV_SHIFT = 12
@@ -92,6 +105,30 @@ object LightColor {
 
     private fun red(hue: Int) = hue < RED_LOW || hue > RED_HIGH
 
+    /** Mean height of some pixels in the box, 0 at the top and 1 at the bottom. */
+    private fun center(rows: Long, count: Int, height: Int) =
+        if (count == 0) .5 else (rows.toDouble() / count + .5) / height
+
+    /** Pixels of one tint per lamp, over the whole box and in the middle half of its width. */
+    private class LampPixels {
+        private val all = IntArray(3)
+        private val inner = IntArray(3)
+
+        fun add(lamp: Int, inside: Boolean) {
+            all[lamp]++
+            if (inside) inner[lamp]++
+        }
+
+        /**
+         * True when they fill enough of the middle of one lamp's third, with at most a quarter as
+         * many in the other two. Red or green only at the sides of the third is what is behind the
+         * light, such as a sign or leaves.
+         */
+        fun gathered(lamp: Int, innerArea: Int, fraction: Double) =
+            inner[lamp] >= maxOf(MIN_LIT_PIXELS.toDouble(), fraction * innerArea) &&
+                FAINT_SPREAD * (all.sum() - all[lamp]) <= all[lamp]
+    }
+
     fun read(crop: Pixels): LightRead {
         val width = crop.width
         val height = crop.height
@@ -104,8 +141,14 @@ object LightColor {
         val brightness = LongArray(3)
         var housing = 0
         var dark = 0
-        var faintBottom = 0
-        var faintUpper = 0
+        val yellowByThird = IntArray(3)
+        val paleGreen = LampPixels()
+        val whiteGreen = LampPixels()
+        val dimRed = LampPixels()
+        val whiteRed = LampPixels()
+        val inner = width / 4 until width - width / 4
+        var redRows = 0L
+        var greenRows = 0L
         for (y in 0 until height) {
             val lamp = if (y < bounds[0]) 0 else if (y < bounds[1]) 1 else 2
             val third = if (y < rows[0]) 0 else if (y < rows[0] + rows[1]) 1 else 2
@@ -113,10 +156,18 @@ object LightColor {
                 brightness[third] += v.toLong()
                 if (v < HOUSING_VALUE) dark++
                 if (h in HOUSING_HUE && s > HOUSING_SATURATION && v > HOUSING_VALUE) housing++
-                if (vertical && h in GREEN && s >= FAINT_SATURATION && v >= FAINT_VALUE) {
-                    if (lamp == 2) faintBottom++ else faintUpper++
+                if (vertical) {
+                    val inside = x in inner
+                    val tinted = s >= TINT_SATURATION && v >= TINT_VALUE
+                    if (h in GREEN && s >= FAINT_SATURATION && v >= FAINT_VALUE) paleGreen.add(lamp, inside)
+                    if (h in GREEN && tinted) whiteGreen.add(lamp, inside)
+                    if ((h < DIM_RED_LOW || h > DIM_RED_HIGH) && s >= DIM_RED_SATURATION && v >= FAINT_VALUE) dimRed.add(lamp, inside)
+                    if ((h < RED_LOW || h > DIM_RED_HIGH) && tinted) whiteRed.add(lamp, inside)
                 }
                 if (s > LIT_SATURATION && v > LIT_VALUE) {
+                    if (red(h)) redRows += y
+                    if (h in GREEN) greenRows += y
+                    if (h in YELLOW) yellowByThird[lamp]++
                     if (red(h) && (!vertical || lamp == 0)) lit[0]++
                     if (h in YELLOW && (!vertical || lamp == 1)) lit[1]++
                     if (h in GREEN && (!vertical || lamp == 2)) lit[2]++
@@ -132,28 +183,48 @@ object LightColor {
             LampColor.entries[ranked[0]].takeIf { thirds[ranked[0]] - thirds[ranked[1]] >= BRIGHTNESS_GAP }
         } else null
         val counts = if (height >= MIN_LIT_HEIGHT) LitCounts(lit[0], lit[1], lit[2], area) else null
+        val innerWidth = width - 2 * (width / 4)
+        val topArea = bounds[0] * innerWidth
+        val bottomArea = (height - bounds[1]) * innerWidth
         val minimum = maxOf(MIN_LIT_PIXELS.toDouble(), MIN_LIT_FRACTION * area)
-        val litColor = when {
-            counts == null -> null
-            // In direct sun the yellow frame around the face of a front-facing light also passes
-            // the housing test. Its yellow could still be the housing, but enough lit red or green
-            // that beats the yellow or matches the brighter lamp can only come from a lit lamp.
-            behind -> {
-                val candidate = if (lit[2] > lit[0]) LampColor.GREEN else LampColor.RED
-                val count = lit[candidate.ordinal]
-                candidate.takeIf { count >= minimum && (count > lit[1] || lamp == candidate) }
+        val color = if (counts == null || thirds == null) null else {
+            var redLit = lit[0]
+            var greenLit = lit[2]
+            if (!vertical) {
+                // The lamps are not in clean thirds here, but red is still never at the bottom nor
+                // green at the top. Boxes wider than tall are not traffic lights (a transformer, a sign).
+                val tooWide = width > MAX_ASPECT * height
+                if (tooWide || center(redRows, redLit, height) >= RED_CENTER_ABOVE) redLit = 0
+                if (tooWide || center(greenRows, greenLit, height) <= GREEN_CENTER_BELOW) greenLit = 0
             }
-            else -> {
-                val best = lit.indices.maxBy { lit[it] }
-                if (lit[best] < minimum) lamp else LampColor.entries[best]
+            // Porto Alegre paints its housings yellow, so yellow pixels alone say nothing. A lit
+            // yellow lamp puts them in the middle third, far more than the housing does above and
+            // below it, and makes that third clearly the brightest.
+            val yellowLamp = yellowByThird[1] >= minimum &&
+                yellowByThird[1] >= YELLOW_LAMP_RATIO * maxOf(yellowByThird[0], yellowByThird[2]) &&
+                thirds[1] - maxOf(thirds[0], thirds[2]) >= YELLOW_LAMP_GAP
+            val candidate = if (greenLit > redLit) LampColor.GREEN else LampColor.RED
+            val count = maxOf(redLit, greenLit)
+            when {
+                // Two lamps at once: a painted sign that announces a traffic light.
+                count >= minimum && yellowLamp -> null
+                // In direct sun the yellow frame around the face of a front-facing light also passes
+                // the housing test, so the lit color must beat the yellow or match the brighter lamp.
+                count >= minimum -> candidate.takeIf { !behind || count > lit[1] || lamp == candidate }
+                yellowLamp -> LampColor.YELLOW
+                !vertical -> null
+                // A lamp can be lit with few saturated pixels: a lamp or arrow that renders almost
+                // white, or a red one dimmed by LED flicker. Brightness alone is not enough: a dark
+                // pole against the sky also has one brighter third.
+                paleGreen.gathered(2, bottomArea, FAINT_FRACTION) -> LampColor.GREEN
+                dimRed.gathered(0, topArea, DIM_RED_FRACTION) -> LampColor.RED
+                behind -> null
+                thirds[2] - maxOf(thirds[0], thirds[1]) >= BRIGHTNESS_GAP &&
+                    whiteGreen.gathered(2, bottomArea, WHITE_GREEN_FRACTION) -> LampColor.GREEN
+                thirds[0] - maxOf(thirds[1], thirds[2]) >= BRIGHTNESS_GAP &&
+                    whiteRed.gathered(0, topArea, WHITE_RED_FRACTION) -> LampColor.RED
+                else -> null
             }
-        }
-        // A green lamp the camera renders almost white, such as a green arrow in sun, keeps only
-        // a faint green rim. Leaves or sky behind the box spread over all of it instead.
-        val faintArea = (height - bounds[1]) * width
-        val color = litColor ?: LampColor.GREEN.takeIf {
-            counts != null && vertical && faintBottom >= maxOf(MIN_LIT_PIXELS.toDouble(), FAINT_FRACTION * faintArea) &&
-                FAINT_SPREAD * faintUpper <= faintBottom
         }
         return LightRead(counts, thirds, lamp, behind, color)
     }

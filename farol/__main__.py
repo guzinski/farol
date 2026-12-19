@@ -21,7 +21,7 @@ from .alerts import DANGER, INFO, WARNING, AlertManager, Voice
 from .i18n import DEFAULT, Translator, available
 from .perception import (BICYCLE, MOTORCYCLE, PERSON, STOP_SIGN, TRAFFIC_LIGHT, VEHICLES, VULNERABLE,
                          Corridor, Detector, RelevantTrafficLight, TrafficLightsByPosition, TTCEstimator,
-                         red_fraction, riding, traffic_light_color)
+                         red_fraction, riding, seen_from_behind, traffic_light_color)
 from .subtitles import convert
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -34,14 +34,21 @@ def evaluate(t, frame, dets, corridor, ttc, light, alerts, stop_seen, obstacles=
     """Rules: turns what was perceived into warnings."""
     # --- Traffic light: speaks when the state changes
     before = light.state
-    now = light.update([d for d in dets if d.cls == TRAFFIC_LIGHT])
+    now = light.update([d for d in dets if d.cls == TRAFFIC_LIGHT], t)
     if now and now != before and not isinstance(now, str):
         # lights on different sides disagree: say each one
-        alerts.try_emit(t, f"light-{now}", WARNING, "traffic_light.by_position",
-                        {"lights": [list(pair) for pair in now]}, repeat_after=3)
+        alerts.announce_change(t, f"light-{now}", WARNING, "traffic_light.by_position",
+                               {"lights": [list(pair) for pair in now]})
     elif now and now != before:
-        key = "traffic_light.turned_green" if (before, now) == ("red", "green") else f"traffic_light.{now}"
-        alerts.try_emit(t, f"light-{now}", LIGHT_LEVEL[now], key, repeat_after=3)
+        # "turned green" only when the light that was red is the one now green, not the next junction's
+        memory = getattr(light, "memory", None)
+        turned = (before, now) == ("red", "green") and (memory is None or t - memory.turned_green_at <= 3)
+        key = "traffic_light.turned_green" if turned else f"traffic_light.{now}"
+        alerts.announce_change(t, f"light-{now}", LIGHT_LEVEL[now], key)
+    elif now is None:
+        alerts.waiting = None
+    elif alerts.waiting:
+        alerts.say_waiting(t)
     elif now == "red":
         alerts.try_emit(t, "light-red", WARNING, "traffic_light.red", repeat_after=30)
 
@@ -181,6 +188,7 @@ def main():
         for d in dets:
             if d.cls == TRAFFIC_LIGHT:
                 d.color = traffic_light_color(frame, d.box)
+                d.from_behind = seen_from_behind(frame, d.box)
         evaluate(t, frame, dets, corridor, ttc, light, alerts, stop_seen, a.obstacles)
         draw(frame, dets, corridor, light.display, alerts.emitted[-3:], t, tr)
         writer.write(frame)
